@@ -96,6 +96,9 @@ CI 使用仓库自带的 `GITHUB_TOKEN` 发布 Release，不需要额外的 PAT�
 ## 项目结构
 
 ```text
+├── LICENSING.md              # 许可与版权（原创核心模块清单）
+├── ARCHITECTURE.md           # 分层、依赖方向与核心边界
+├── CONTRIBUTING.md           # 开发与提交约定
 ├── android/                  # Java 17 + WebView 壳（Keystore、录音、相册、外部浏览器）
 │   └── app/src/main/java/com/zero/zero/agent/
 ├── src/
@@ -125,6 +128,10 @@ node tests/stress.mjs 400
 
 更多说明见 [tests/README.md](tests/README.md)。
 
+## 参与开发
+
+构建、测试与提交约定见 [CONTRIBUTING.md](CONTRIBUTING.md)；分层和核心模块边界见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
 ## 隐私
 
 - 对话、附件、设置和用量记录默认只保存在本机（IndexedDB / localStorage）。
@@ -137,7 +144,10 @@ node tests/stress.mjs 400
 - 上游项目：[LiJiaHua1024/deepseek-app-replica](https://github.com/LiJiaHua1024/deepseek-app-replica)
   （GPL-3.0-or-later，本项目基线 `v0.3.0`）。
 - 交互参考 DeepSeek 官方示例：[deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)（MIT）。
-- 本项目沿用 **GPL-3.0-or-later**，见 [LICENSE](LICENSE)。分发修改版时请保留同样的许可与版权声明。
+- 本仓库整体以 **GPL-3.0-or-later** 分发（见 [LICENSE](LICENSE)）。界面与上游衍生部分的版权归上游作者；
+  本项目新增的原创核心模块版权归本项目作者，当前随本仓库以 GPL 分发，作者保留未来另行许可的权利。
+- 核心模块清单、混合文件与再许可边界见 [LICENSING.md](LICENSING.md)；模块隔离约定见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+- 分发修改版时请保留 GPL 许可、版权声明和本说明。
 
 ## 免责声明
 

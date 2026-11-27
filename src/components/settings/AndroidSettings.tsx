@@ -1121,7 +1121,7 @@ const Settings = ({ start }: { start: Page }) => {
                 label={tr('授权协议', 'License')}
                 value="GPL-3.0-or-later"
                 arrow={false}
-                onClick={() => openAndroidPage(`${repoUrl}/blob/main/README.md`, { showBrowserAction: false })}
+                onClick={() => openAndroidPage(`${repoUrl}/blob/main/LICENSING.md`, { showBrowserAction: false })}
               />
               <Row
                 label={tr('源码仓库', 'Source repository')}
@@ -1137,8 +1137,8 @@ const Settings = ({ start }: { start: Page }) => {
             </p>
             <p className={styles.caption}>
               {tr(
-                '本项目以 GPL-3.0-or-later 开源，完整源码见上方仓库。仅供学习与研究使用，请遵守当地法律法规及 DeepSeek 服务条款；本项目与 DeepSeek 官方无关。',
-                'This project is open source under GPL-3.0-or-later; the full source is in the repository above. For study and research only; follow local laws and DeepSeek’s terms. Not affiliated with DeepSeek.'
+                '界面与衍生部分以 GPL-3.0-or-later 开源；原创核心模块版权归作者所有，当前随本仓库以 GPL 分发，作者保留另行许可的权利。详见仓库 LICENSING.md。仅供学习与研究使用，本项目与 DeepSeek 官方无关。',
+                'UI and derivative parts are open source under GPL-3.0-or-later; original core modules remain copyright of their authors and are distributed under the GPL as part of this repository, with separate licensing reserved. See LICENSING.md. For study and research only. Not affiliated with DeepSeek.'
               )}
             </p>
           </>

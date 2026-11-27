@@ -1,6 +1,6 @@
 {
   "name": "zero-zero",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Zero·Zero — 基于 DeepSeek 开放平台、支持多接入点的开源 Android 客户端。",
   "license": "GPL-3.0-or-later",
   "type": "module",
