@@ -1,0 +1,49 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+out/
+.pnpm-store/
+.cache/
+android/.gradle/
+android/local.properties
+android/**/build/
+
+# 签名与凭据：绝不入库
+*.jks
+*.keystore
+*.p12
+keystore.properties
+release.jks
+.env
+.env.*
+!.env.example
+*.token
+.gh_token
+gh-personal*token*
+PAT.txt
+/PAT*/
+private/
+plans/
+notes/
+
+# 安装包 / 压缩包
+*.apk
+*.aab
+*.zip
+*.tar.gz
+
+# 内部交接与临时文件
+private/
+plans/
+notes/
+_internal/
+captures/
+tmp/
+*.log
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,181 @@
+.item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 9px 6px 9px 10px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+
+  &.active {
+    background-color: var(--dsw-specific-sidebar-nav-item-active-accent);
+    color: var(--dsw-alias-brand-primary-invert);
+  }
+
+  @media (hover: hover) {
+    &:not(.active):hover {
+      background-color: var(--dsw-specific-sidebar-nav-item-hover);
+    }
+
+    &:hover,
+    &.active {
+      .action {
+        display: flex;
+      }
+    }
+  }
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 18px;
+}
+
+.action {
+  display: none;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+[data-android] .item {
+  content-visibility: auto;
+  padding-inline: 7px 4px;
+  height: 48px;
+  user-select: none;
+
+  .action {
+    position: absolute;
+    right: 4px;
+    display: flex;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .action:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  &:active {
+    background: var(--dsw-alias-bg-skeleton);
+  }
+}
+
+.select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 48px;
+  padding: 0 7px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+
+  > span {
+    box-sizing: border-box;
+    width: 19px;
+    height: 19px;
+    border: 1.5px solid #c9c9c9;
+    border-radius: 50%;
+  }
+
+  &[aria-checked='true'] > span {
+    border-color: var(--dsw-alias-brand-text);
+    background: radial-gradient(circle, var(--dsw-alias-brand-text) 51%, transparent 55%);
+  }
+}
+
+.renameInput {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-brand-primary);
+  background-color: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+@media (hover: none) {
+  .action {
+    display: flex;
+  }
+}
+
+@media not all and (min-width: 768px) {
+  .item {
+    height: 44px;
+    padding: 11px 6px 11px 12px;
+    border-radius: 16px;
+    font-size: 16px;
+  }
+
+  .title {
+    line-height: 22px;
+  }
+
+  .renameInput {
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 16px;
+    font-size: 16px;
+  }
+}
+
+.menuLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgb(0 0 0 / 12%);
+}
+
+.menuCard {
+  position: fixed;
+  width: 196px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 16%);
+
+  button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    border: 0;
+    background: none;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    user-select: none;
+  }
+
+  button + button {
+    border-top: 1px solid var(--dsw-alias-border-l2);
+  }
+
+  button[data-danger] {
+    color: #e5484d;
+  }
+
+  button:active {
+    background: var(--dsw-specific-sidebar-nav-item-hover);
+  }
+}

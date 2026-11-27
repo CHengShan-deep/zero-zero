@@ -1,0 +1,122 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web bundle
+        run: pnpm build
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # runner 自带 Android SDK；setup-android 动作会去装已被移除的 legacy tools 包而失败，
+      # 这里直接用它现成的 sdkmanager 补齐平台与构建工具。
+      - name: Install Android SDK packages
+        run: |
+          SDK_ROOT="$ANDROID_HOME"
+          [ -z "$SDK_ROOT" ] && SDK_ROOT=/usr/local/lib/android/sdk
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -type f -name sdkmanager | head -1)"
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            --install "platforms;android-37.0" "build-tools;37.0.0"
+
+      # 用仓库 secrets 里的 keystore 签出可安装的包；没有 secrets 时跳过，产出 unsigned。
+      - name: Prepare signing
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "未配置 KEYSTORE_B64，构建 unsigned APK"
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > android/app/release.p12
+          ALIAS="$KEY_ALIAS"
+          [ -z "$ALIAS" ] && ALIAS=zero-zero
+          printf 'storeFile=release.p12\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASS" "$ALIAS" "$KEYSTORE_PASS" > android/keystore.properties
+          echo "签名材料已就绪（alias: $ALIAS）"
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Collect APKs
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          mkdir -p out
+          for f in android/app/build/outputs/apk/release/*.apk; do
+            name="Zero-Zero-$VERSION.apk"
+            case "$f" in
+              *unsigned*) name="Zero-Zero-$VERSION-unsigned.apk" ;;
+            esac
+            cp "$f" "out/$name"
+          done
+          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+          ls -la out
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zero-zero-apk
+          path: out/*
+          if-no-files-found: error
+
+      - name: Publish release
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Zero·Zero build ${{ github.run_number }}
+          body: |
+            Zero·Zero 自动构建。
+
+            - 配置了 KEYSTORE_B64 时，APK 已签名，可直接安装；
+            - 否则为 unsigned，需要自行签名。
+            - SHA256 见 SHA256SUMS.txt。
+          files: out/*

@@ -1,0 +1,477 @@
+package com.zero.zero.agent;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedDispatcher;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final String ASSET_HOST = "appassets.androidplatform.net";
+    private static final String HOME = "https://" + ASSET_HOST + "/index.html";
+    private static final int MICROPHONE = 1;
+    private static final int FILE_CHOOSER = 2;
+    private static final int PHOTOS = 3;
+    private static final int CAMERA = 4;
+    private static final int EXPORT_HISTORY = 5;
+    private WebView webView;
+    private FrameLayout frame;
+    private ApiKeyStore keys;
+    private ValueCallback<Uri[]> fileCallback;
+    private boolean keyboardVisible;
+    private volatile float statusInset;
+    private boolean askedForPhotos;
+    private Uri capture;
+    private RecentPhotos recentPhotos;
+    private FileExport historyExport;
+    private ImageSave imageSave;
+    private NativeRecorder recorder;
+    private final ExecutorService photoExecutor = Executors.newSingleThreadExecutor();
+
+    @Override
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        keys = new ApiKeyStore(this);
+        recentPhotos = new RecentPhotos(getContentResolver());
+        historyExport = new FileExport(getContentResolver());
+        imageSave = new ImageSave(getContentResolver());
+        recorder = new NativeRecorder();
+        frame = new FrameLayout(this);
+        webView = new WebView(this);
+        frame.addView(webView, new FrameLayout.LayoutParams(-1, -1));
+        frame.setOnApplyWindowInsetsListener((view, insets) -> {
+            Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            view.setPadding(safe.left, 0, safe.right, safe.bottom);
+            float top = safe.top / getResources().getDisplayMetrics().density;
+            if (top != statusInset) {
+                statusInset = top;
+                webView.evaluateJavascript("document.documentElement?.style.setProperty("
+                    + "'--android-status-inset', '" + top + "px')", null);
+            }
+            boolean ime = insets.isVisible(WindowInsets.Type.ime());
+            if (ime != keyboardVisible) {
+                keyboardVisible = ime;
+                webView.evaluateJavascript("document.documentElement?.toggleAttribute("
+                    + "'data-keyboard', " + ime + ")", null);
+            }
+            return WindowInsets.CONSUMED;
+        });
+        setContentView(frame);
+        setBars((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES);
+        WebView.setWebContentsDebuggingEnabled(
+            (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setTextZoom(100);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        webView.setWebViewClient(new AppPage());
+        webView.setWebChromeClient(new DeviceFeatures());
+        webView.addJavascriptInterface(new DeviceBridge(), "DeepSeekAndroid");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // Android 14+：接系统预测性返回手势，把手势进度转给网页画返回预览
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, new BackProgress(this, webView));
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
+        webView.loadUrl(HOME);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    @SuppressLint("GestureBackNavigation") // API 33+ back gestures use the registered callback.
+    public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
+        webView.evaluateJavascript("window.dispatchEvent(new Event('android-back', {cancelable: true}))",
+            result -> { if ("true".equals(result)) finish(); });
+    }
+
+    private void setBars(boolean dark) {
+        int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : flags, flags);
+        getWindow().setNavigationBarContrastEnforced(false);
+        int color = Color.parseColor(dark ? "#191919" : "#FFFFFF");
+        // 真全屏：让窗口铺到状态栏/导航栏下面，由网页自己按 --android-status-inset 让出安全区。
+        // 之前把状态栏染成页面色只是遮住色带，页面并没有真的延伸到屏幕边缘。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+        }
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarContrastEnforced(false);
+        frame.setBackgroundColor(color);
+        webView.setBackgroundColor(color);
+    }
+
+    private static boolean isBundled(Uri url) {
+        return "https".equals(url.getScheme()) && ASSET_HOST.equals(url.getHost())
+            && url.getPort() == -1;
+    }
+
+    private final class AppPage extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (isBundled(request.getUrl())) {
+                return !request.isForMainFrame() || !"/index.html".equals(request.getUrl().getPath());
+            }
+            String scheme = request.getUrl().getScheme();
+            if (request.isForMainFrame() && ("https".equals(scheme) || "http".equals(scheme))) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
+                } catch (ActivityNotFoundException ignored) {
+                    // The device has no browser for external links.
+                }
+            }
+            return true;
+        }
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri url = request.getUrl();
+            if (!isBundled(url)) return null;
+            String path = url.getPath();
+            if ("/recording.wav".equals(path)) {
+                WebResourceResponse audio = recorder.takeWav();
+                if (audio != null) return audio;
+            }
+            if (path != null && path.matches("/(recent|thumbnail)/[0-9]+")) {
+                WebResourceResponse photo = recentPhotos.open(url.getLastPathSegment(),
+                    path.startsWith("/thumbnail/"));
+                if (photo != null) return photo;
+            }
+            if ("/index.html".equals(path) || (path != null && path.startsWith("/static/")
+                    && !path.contains("/../"))) {
+                String name = path.substring(1);
+                String extension = name.substring(name.lastIndexOf('.') + 1);
+                String type = "js".equals(extension) ? "text/javascript"
+                    : MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+                Map<String, String> headers = Map.of("Content-Security-Policy",
+                    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                    + "img-src 'self' https: data: blob:; font-src 'self' data:; "
+                    + "media-src 'self' blob:; connect-src 'self' https://api.deepseek.com; "
+                    + "frame-src 'none'; base-uri 'none'; form-action 'none';");
+                try {
+                    return new WebResourceResponse(type == null ? "application/octet-stream" : type,
+                        "UTF-8", 200, "OK", headers, getAssets().open(name));
+                } catch (IOException ignored) {
+                    // Unknown paths must stay inside the bundled origin.
+                }
+            }
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                Map.of(), new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private final class DeviceFeatures extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                         FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            if (params.isCaptureEnabled()) {
+                if (granted(Manifest.permission.CAMERA)) {
+                    launchCamera();
+                } else {
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
+                }
+                return true;
+            }
+            boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+            if (multiple) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            String[] mimeTypes = Arrays.stream(params.getAcceptTypes())
+                .map(type -> type.startsWith(".")
+                    ? MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.substring(1)) : type)
+                .filter(type -> type != null && type.contains("/"))
+                .distinct().toArray(String[]::new);
+            intent.setType(mimeTypes.length == 1 ? mimeTypes[0] : "*/*");
+            if (mimeTypes.length > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+            if (Build.VERSION.SDK_INT >= 33 && Arrays.equals(mimeTypes, new String[]{"image/*"})) {
+                Intent picker = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+                if (multiple) {
+                    picker.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 10);
+                }
+                try {
+                    startActivityForResult(picker, FILE_CHOOSER);
+                    return true;
+                } catch (ActivityNotFoundException ignored) {
+                    // Use the document picker on devices without the system photo picker.
+                }
+            }
+            try {
+                startActivityForResult(intent, FILE_CHOOSER);
+            } catch (ActivityNotFoundException ignored) {
+                fileCallback = null;
+                callback.onReceiveValue(null);
+            }
+            return true;
+        }
+    }
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasRecentPhotosPermission() {
+        String imagesPermission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_IMAGES
+            : Manifest.permission.READ_EXTERNAL_STORAGE;
+        return granted(imagesPermission) || (Build.VERSION.SDK_INT >= 34
+            && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED));
+    }
+
+    private void showRecentPhotos() {
+        String imagesPermission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_IMAGES
+            : Manifest.permission.READ_EXTERNAL_STORAGE;
+        if (!hasRecentPhotosPermission() && !askedForPhotos) {
+            askedForPhotos = true;
+            String[] permissions = Build.VERSION.SDK_INT >= 34
+                ? new String[]{imagesPermission, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED}
+                : new String[]{imagesPermission};
+            requestPermissions(permissions, PHOTOS);
+        } else {
+            notifyRecentPhotos();
+        }
+    }
+
+    private void notifyRecentPhotos() {
+        photoExecutor.execute(() -> {
+            String photos = recentPhotos.list();
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('android-photos', "
+                        + "{detail: " + photos + "}))", null);
+                }
+            });
+        });
+    }
+
+    private void launchCamera() {
+        try {
+            capture = CaptureProvider.create(this);
+            Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(MediaStore.EXTRA_OUTPUT, capture)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            camera.setClipData(ClipData.newRawUri("photo", capture));
+            startActivityForResult(camera, FILE_CHOOSER);
+        } catch (IOException | ActivityNotFoundException ignored) {
+            capture = null;
+            completeFileChooser(null);
+        }
+    }
+
+    private void completeFileChooser(Uri[] files) {
+        if (fileCallback == null) return;
+        ValueCallback<Uri[]> callback = fileCallback;
+        fileCallback = null;
+        callback.onReceiveValue(files);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == MICROPHONE) {
+            startRecording();
+        } else if (code == PHOTOS) {
+            notifyRecentPhotos();
+        } else if (code == CAMERA && fileCallback != null) {
+            if (granted(Manifest.permission.CAMERA)) {
+                launchCamera();
+            } else {
+                completeFileChooser(null);
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == EXPORT_HISTORY) {
+            Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+            reportExport(uri == null ? "cancelled" : historyExport.open(uri) ? "ready" : "error");
+        } else if (code == FILE_CHOOSER && fileCallback != null) {
+            Uri[] files = null;
+            if (result == RESULT_OK) {
+                if (capture != null) {
+                    files = new Uri[]{capture};
+                } else if (data != null && data.getClipData() != null) {
+                    ClipData clip = data.getClipData();
+                    files = new Uri[clip.getItemCount()];
+                    for (int index = 0; index < files.length; index++) {
+                        files[index] = clip.getItemAt(index).getUri();
+                    }
+                } else if (data != null && data.getData() != null) {
+                    files = new Uri[]{data.getData()};
+                }
+            }
+            capture = null;
+            completeFileChooser(files);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        recorder.finish(false);
+        webView.evaluateJavascript("window.dispatchEvent(new Event('android-recording-interrupted'))", null);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        photoExecutor.shutdownNow();
+        if (fileCallback != null) fileCallback.onReceiveValue(null);
+        recorder.finish(false);
+        historyExport.close();
+        imageSave.finish(false);
+        frame.removeView(webView);
+        webView.destroy();
+        super.onDestroy();
+    }
+
+    private void reportExport(String state) {
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('android-export', "
+            + "{detail: '" + state + "'}))", null);
+    }
+
+    private void startRecording() {
+        String state = !granted(Manifest.permission.RECORD_AUDIO) ? "denied"
+            : recorder.start() ? "ready" : "error";
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('android-recording', "
+            + "{detail: '" + state + "'}))", null);
+    }
+
+    private final class DeviceBridge {
+        @JavascriptInterface
+        public float statusInset() { return statusInset; }
+
+        @JavascriptInterface
+        public float systemFontScale() { return getResources().getConfiguration().fontScale; }
+
+        @JavascriptInterface
+        public void openAppPermissions() {
+            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getPackageName(), null))));
+        }
+
+        @JavascriptInterface
+        public void openSourcePage(String url, boolean dark, String closeLabel, String browserLabel) {
+            Uri uri = SourceBrowserActivity.webUri(url);
+            if (uri == null) return;
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, SourceBrowserActivity.class)
+                .setData(uri).putExtra("dark", dark)
+                .putExtra("closeLabel", closeLabel).putExtra("browserLabel", browserLabel)));
+        }
+
+        @JavascriptInterface
+        public String readApiKey() { return keys.read(); }
+
+        @JavascriptInterface
+        public boolean writeApiKey(String value) { return keys.write(value); }
+
+        @JavascriptInterface
+        public void setDarkBars(boolean dark) { runOnUiThread(() -> setBars(dark)); }
+
+        /** 把诊断日志写到「下载/ZeroZero/diag」，返回可读路径（失败返回空串） */
+        @JavascriptInterface
+        public String saveDiagnostics(String text) {
+            String path = DiagLog.write(
+                MainActivity.this, DiagLog.fileName(System.currentTimeMillis()), text);
+            return path == null ? "" : path;
+        }
+
+        @JavascriptInterface
+        public void requestRecentPhotos() { runOnUiThread(() -> showRecentPhotos()); }
+
+        @JavascriptInterface
+        public void prefetchRecentPhotos() {
+            runOnUiThread(() -> { if (hasRecentPhotosPermission()) notifyRecentPhotos(); });
+        }
+
+        @JavascriptInterface
+        public void requestHistoryExport(String fileName) {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/zip")
+                    .putExtra(Intent.EXTRA_TITLE, fileName);
+                try {
+                    startActivityForResult(intent, EXPORT_HISTORY);
+                } catch (ActivityNotFoundException ignored) {
+                    reportExport("error");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean writeHistoryExport(String bytes) { return historyExport.append(bytes); }
+
+        @JavascriptInterface
+        public boolean finishHistoryExport() { return historyExport.close(); }
+
+        @JavascriptInterface
+        public boolean beginImageSave(String name, String mime) { return imageSave.begin(name, mime); }
+
+        @JavascriptInterface
+        public boolean writeImageSave(String bytes) { return imageSave.append(bytes); }
+
+        @JavascriptInterface
+        public boolean finishImageSave(boolean keep) { return imageSave.finish(keep); }
+
+        @JavascriptInterface
+        public void requestRecording() {
+            runOnUiThread(() -> {
+                if (granted(Manifest.permission.RECORD_AUDIO)) {
+                    startRecording();
+                } else {
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean finishRecording(boolean keep) { return recorder.finish(keep); }
+
+        @JavascriptInterface
+        public double recordingLevel() { return recorder.level(); }
+    }
+}
